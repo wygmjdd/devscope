@@ -148,8 +148,16 @@ struct UpdateResult: Decodable {
     let status: String
     let error: String?
     let reason: String?
+    let hash: String?
+    let latestHash: String?
 
     var current: Bool { status == "updated" || status == "up_to_date" }
+
+    var detail: String {
+        let versions = [hash, latestHash].compactMap { $0 }.map { String($0.prefix(10)) }.joined(separator: " → ")
+        let info = SkillProgress.clean(error ?? reason ?? versions)
+        return "\(name)  ·  \(label)" + (info.isEmpty ? "" : "  ·  " + info)
+    }
 
     var label: String {
         switch status {
@@ -163,21 +171,93 @@ struct UpdateResult: Decodable {
     }
 }
 
+struct SkillProgress {
+    enum Event {
+        case copying(Int, Int, String)
+        case backup(String)
+        case command(String)
+        case output(String)
+    }
+
+    var message = ""
+    private(set) var fraction: Double?
+    private var total = 0
+    private var completed = 0
+
+    static func clean(_ text: String) -> String {
+        text.replacing(/\u{1B}\[[0-9;?]*[a-zA-Z]/, with: "")
+            .replacing(/https?:\/\/[^\s\/@]+@/, with: "https://***@")
+            .replacing(/(?i)(?:bearer\s+|(?:token|password|_auth)\s*[=:]\s*)\S+|(?:gh[pousr]_|github_pat_|npm_)[a-zA-Z0-9_]{16,}/, with: "***")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Only the final JSON decides success. CLI lines describe the current phase.
+    mutating func receive(_ event: Event) -> String? {
+        switch event {
+        case .copying(let index, let count, let name):
+            message = "正在备份 \(index + 1)/\(count)  ·  \(name)"
+            fraction = Double(index) / Double(count)
+            return message
+        case .backup(let folder):
+            fraction = nil
+            message = "备份完成，准备更新"
+            return "已备份至 \(folder)"
+        case .command(let command):
+            message = "正在启动 skills CLI"
+            return "$ " + command
+        case .output(let text):
+            let line = Self.clean(text)
+            guard !line.isEmpty, line != "│", !line.hasPrefix("still working:") else { return nil }
+            if let match = line.firstMatch(of: /^Fetching ([0-9]+) source/) {
+                total = Int(match.1) ?? 0
+                message = "正在获取 \(total) 个来源"
+            } else if line.hasPrefix("Checking skills from source: ") {
+                let source = line.dropFirst("Checking skills from source: ".count)
+                message = "正在检查来源 \(position)  ·  \(source)"
+                if completed < total {
+                    fraction = Double(completed) / Double(total)
+                    completed += 1
+                }
+            } else if let match = line.firstMatch(of: /^Found ([0-9]+) global update/) {
+                total = Int(match.1) ?? 0
+                completed = 0
+                fraction = nil
+                message = "发现 \(total) 个更新，准备下载"
+            } else if line.hasPrefix("Downloading ") {
+                message = "正在下载 \(total) 个更新"
+            } else if line.hasPrefix("Downloaded ") {
+                message = "下载完成，正在准备安装"
+            } else if line.hasPrefix("Updating ") {
+                message = "正在安装 \(position)  ·  \(line.dropFirst("Updating ".count))"
+            } else if completed < total && (line.hasPrefix("✓ Updated ") || line.hasPrefix("✗ Failed to update ")) {
+                completed += 1
+                fraction = Double(completed) / Double(total)
+                message = "已处理 \(completed)/\(total) 个更新"
+            }
+            return line
+        }
+    }
+
+    private var position: String { total > completed ? "\(completed + 1)/\(total)" : "" }
+}
+
 extension SkillLibrary {
-    func backup(_ selected: [Skill]) throws -> URL {
+    func backup(_ selected: [Skill], progress: (SkillProgress.Event) -> Void = { _ in }) throws -> URL {
         let fm = FileManager.default
         let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let name = selected.count == 1 ? selected[0].key : "batch"
         let dir = backupFolder.appendingPathComponent("\(now)-\(name)-\(UUID().uuidString.prefix(6))")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try fm.copyItem(at: lockFile, to: dir.appendingPathComponent(lockFile.lastPathComponent))
-        for skill in selected {
+        for (index, skill) in selected.enumerated() {
+            progress(.copying(index, selected.count, skill.key))
             try fm.copyItem(at: skill.folder, to: dir.appendingPathComponent(skill.key))
         }
         return dir
     }
 
-    func run(_ selected: [Skill], update: Bool) throws -> [UpdateResult] {
+    func run(_ selected: [Skill], update: Bool,
+             progress: @escaping @Sendable (SkillProgress.Event) -> Void = { _ in }) throws -> [UpdateResult] {
         guard !selected.isEmpty, Set(selected.map { $0.key.lowercased() }).count == selected.count
         else { throw Problem("请选择有效且不重复的 Skill") }
         let locked = try sources()
@@ -190,11 +270,16 @@ extension SkillLibrary {
         }
         let npx = "/opt/homebrew/bin/npx"
         guard FileManager.default.isExecutableFile(atPath: npx) else { throw Problem("找不到 \(npx)，请检查 Node.js 安装") }
-        if update { _ = try backup(selected) }
+        if update {
+            let folder = try backup(selected, progress: progress)
+            progress(.backup(folder.path))
+        }
         let args = ["--yes", "--prefer-offline", "skills@1.12.2", update ? "update" : "check",
                     "--global", "--json", "--no-config"] + (update ? ["--yes"] : []) + selected.map(\.key)
+        progress(.command(([npx] + args).joined(separator: " ")))
         let text = try Command.run(npx, args, timeout: 120,
-                                  environment: ["HOME": home.path, "XDG_STATE_HOME": ""], allowExitOne: true)
+                                  environment: ["HOME": home.path, "XDG_STATE_HOME": "", "NO_COLOR": "1", "ACCESSIBLE": "1"],
+                                  allowExitOne: true, onLine: { progress(.output($0)) })
         guard let results = try? JSONDecoder().decode([UpdateResult].self, from: Data(text.utf8)),
               results.map(\.name).sorted() == selected.map(\.key).sorted()
         else { throw Problem("未收到完整的更新结果，请检查网络和安装记录") }

@@ -21,6 +21,10 @@ import AppKit
     let empty = label("", 15, .medium, .secondaryLabelColor)
     let footer = label("", 12, .regular, .secondaryLabelColor)
     let hint = label("", 12, .regular, .secondaryLabelColor)
+    private let progressBar = NSProgressIndicator()
+    private let details = NSButton()
+    private let logPane = NSTextView.scrollableTextView()
+    private var log: NSTextView { logPane.documentView as! NSTextView }
 
     private var section: Section = .ports
     private var snapshot = Ports.Snapshot(rows: [], limited: false)
@@ -32,7 +36,9 @@ import AppKit
     private var scanning = false
     private var reading = false
     private var results: [String: UpdateResult] = [:]
-    private var skillMessage = ""
+    private var progress = SkillProgress()
+    private var started = Date()
+    private var elapsedTimer: Timer?
     private(set) var updating = false
     private var checking = false
     private(set) var stopping = false
@@ -70,6 +76,24 @@ import AppKit
         batch.toolTip = "选择当前列表中支持更新的 Skill"
         empty.alignment = .center
         hint.alignment = .right
+        progressBar.controlSize = .small
+        progressBar.maxValue = 1
+        progressBar.setAccessibilityLabel("Skill 操作进度")
+        details.bezelStyle = .rounded
+        details.setButtonType(.toggle)
+        details.title = "详情"
+        details.alternateTitle = "收起"
+        details.setAccessibilityLabel("Skill 执行详情")
+        details.image = symbol("terminal", size: 13)
+        details.imagePosition = .imageLeading
+        details.toolTip = "查看本次命令、执行进度和每项结果"
+        details.target = self
+        details.action = #selector(toggleDetails)
+        logPane.borderType = .bezelBorder
+        log.isEditable = false
+        log.isRichText = false
+        log.textContainerInset = NSSize(width: 8, height: 8)
+        log.setAccessibilityLabel("Skill 执行详情")
 
         table.addTableColumn(NSTableColumn(identifier: .init("item")))
         table.headerView = nil
@@ -86,7 +110,7 @@ import AppKit
         scroll.hasVerticalScroller = true
         scroll.automaticallyAdjustsContentInsets = false
         for v in [sidebar, logo, brand, services, tools, auto, heading, summary, search, reload,
-                  check, batch, header, scroll, empty, footer, hint] { view.addSubview(v) }
+                  check, batch, header, scroll, empty, footer, hint, progressBar, details, logPane] { view.addSubview(v) }
         for (i, button) in navigation.enumerated() {
             button.tag = i
             button.target = self
@@ -125,11 +149,16 @@ import AppKit
         search.frame = NSRect(x: right - 267, y: 46, width: 218, height: 30)
         check.frame = NSRect(x: right - 474, y: 46, width: 96, height: 30)
         batch.frame = NSRect(x: right - 372, y: 46, width: 96, height: 30)
-        scroll.frame = NSRect(x: edge, y: 151, width: width, height: height - 198)
+        let logHeight: CGFloat = logPane.isHidden ? 0 : min(210, height * 0.3)
+        scroll.frame = NSRect(x: edge, y: 151, width: width, height: height - 198 - logHeight)
+        logPane.frame = NSRect(x: edge, y: scroll.frame.maxY, width: width, height: logHeight)
         header.frame = NSRect(x: edge, y: 119, width: scroll.contentSize.width, height: 32)
         table.tableColumns.first?.width = scroll.contentSize.width
         empty.frame = NSRect(x: edge, y: scroll.frame.midY - 15, width: width, height: 32)
-        footer.frame = NSRect(x: edge + 7, y: height - 33, width: width - 176, height: 22)
+        let inset: CGFloat = progressBar.isHidden ? 7 : 126
+        progressBar.frame = NSRect(x: edge + 7, y: height - 29, width: 105, height: 14)
+        details.frame = NSRect(x: right - 92, y: height - 37, width: 92, height: 30)
+        footer.frame = NSRect(x: edge + inset, y: height - 33, width: width - inset - (details.isHidden ? 172 : 100), height: 22)
         hint.frame = NSRect(x: right - 172, y: height - 33, width: 166, height: 22)
     }
 
@@ -139,6 +168,13 @@ import AppKit
     @objc func showPorts() { select(.ports) }
     @objc func showSkills() { select(.skills) }
     @objc func find() { view.window?.makeFirstResponder(search) }
+    @objc private func toggleDetails() {
+        updateFooter()
+        if !logPane.isHidden {
+            view.layoutSubtreeIfNeeded()
+            log.scrollToEndOfDocument(nil)
+        }
+    }
 
     func select(_ destination: Section) {
         if destination.isSkill != section.isSkill { search.stringValue = "" }
@@ -195,15 +231,42 @@ import AppKit
         updateFooter()
     }
 
+    @objc private func showElapsedTime() {
+        guard section.isSkill, updating || checking else { return }
+        footer.stringValue = "\(Int(-started.timeIntervalSinceNow)) 秒   ·   \(progress.message)"
+        footer.toolTip = footer.stringValue
+    }
+
     private func updateFooter() {
         reload.isEnabled = section.isSkill ? !busy && !reading : !scanning && !stopping
         batch.isEnabled = !busy && !reading && !candidates.isEmpty
         batch.title = updating ? "更新中…" : "批量更新"
         check.isEnabled = !busy && !reading && catalog.skills.contains(where: { $0.kind == .managed })
         check.title = checking ? "检查中…" : "检查更新"
+        let running = section.isSkill && (checking || updating)
+        let hasDetails = section.isSkill && !progress.message.isEmpty
+        let expanded = hasDetails && details.state == .on
+        if progressBar.isHidden == running || details.isHidden == hasDetails || logPane.isHidden == expanded {
+            progressBar.isHidden = !running
+            details.isHidden = !hasDetails
+            logPane.isHidden = !expanded
+            hint.isHidden = hasDetails
+            view.needsLayout = true
+        }
+        if running {
+            progressBar.isIndeterminate = progress.fraction == nil
+            if let fraction = progress.fraction {
+                progressBar.stopAnimation(nil)
+                progressBar.doubleValue = fraction
+            } else { progressBar.startAnimation(nil) }
+        } else { progressBar.stopAnimation(nil) }
         footer.textColor = .secondaryLabelColor
-        if section.isSkill {
-            footer.stringValue = catalog.warning ?? (skillMessage.isEmpty ? "按实际目录合并重复链接" : skillMessage)
+        if running {
+            showElapsedTime()
+        } else if hasDetails {
+            footer.stringValue = catalog.warning ?? progress.message
+        } else if section.isSkill {
+            footer.stringValue = catalog.warning ?? "按实际目录合并重复链接"
         } else if let portError {
             footer.textColor = .systemRed
             footer.stringValue = "刷新失败，\(portError)"
@@ -221,7 +284,8 @@ import AppKit
         if section.isSkill {
             guard !busy else { return }
             results = [:]
-            skillMessage = ""
+            progress = SkillProgress()
+            log.string = ""
             readSkills()
         } else { readPorts() }
     }
@@ -398,35 +462,72 @@ import AppKit
         checking = !update
         updating = update
         let target = selected.count == 1 ? selected[0].name : "\(selected.count) 个 Skill"
-        skillMessage = update ? "正在备份并更新 \(target)…" : "正在检查 \(target)…"
+        started = Date()
+        log.string = ""
+        progress = SkillProgress()
+        progress.message = update ? "准备更新 \(target)" : "正在检查 \(target)"
+        appendLog(progress.message)
+        elapsedTimer = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(showElapsedTime), userInfo: nil, repeats: true)
         filter()
-        Task {
-            do {
-                let response = try await Task.detached { [library] in try library.run(selected, update: update) }.value
-                for result in response { results[result.name] = result }
-                if update {
-                    let updated = response.filter { $0.status == "updated" }.count
-                    let failed = response.filter { !$0.current }
-                    let latest = response.count - updated - failed.count
-                    skillMessage = "已更新 \(updated) 个   ·   已是最新 \(latest) 个   ·   未完成 \(failed.count) 个"
-                    if !failed.isEmpty {
-                        let lines = failed.map { "\($0.name)  ·  \($0.error ?? $0.reason ?? $0.label)" }
-                        showError("\(failed.count) 个 Skill 未完成更新", lines.joined(separator: "\n"), backups: true)
+        DispatchQueue.global(qos: .userInitiated).async { [self, library] in
+            let outcome = Result {
+                try library.run(selected, update: update) { event in
+                    DispatchQueue.main.async {
+                        if let line = self.progress.receive(event) {
+                            self.appendLog(line)
+                            if self.section.isSkill { self.updateFooter() }
+                        }
                     }
-                } else {
-                    let changes = response.filter { $0.status == "outdated" }.count
-                    let other = response.filter { !["outdated", "up_to_date"].contains($0.status) }.count
-                    skillMessage = "已检查 \(response.count) 个   ·   \(changes) 个有更新   ·   \(other) 个未能确认"
                 }
-            } catch {
-                skillMessage = error.localizedDescription
-                showError(update ? "更新失败" : "检查失败", error.localizedDescription, backups: update)
             }
-            checking = false
-            updating = false
-            if update { readSkills() }
-            filter()
+            DispatchQueue.main.async { self.finishSkills(outcome) }
         }
+    }
+
+    private func appendLog(_ line: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        let entry = NSAttributedString(string: "\(time)  \(line)\n", attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: NSColor.labelColor
+        ])
+        let follow = !logPane.isHidden && log.visibleRect.maxY >= log.bounds.maxY - 4
+        log.textStorage?.append(entry)
+        if follow { log.scrollToEndOfDocument(nil) }
+    }
+
+    private func finishSkills(_ outcome: Result<[UpdateResult], Error>) {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        let update = updating
+        switch outcome {
+        case .success(let response):
+            for result in response {
+                results[result.name] = result
+                appendLog(result.detail)
+            }
+            if update {
+                let updated = response.filter { $0.status == "updated" }.count
+                let failed = response.filter { !$0.current }
+                let latest = response.count - updated - failed.count
+                progress.message = "已更新 \(updated) 个   ·   已是最新 \(latest) 个   ·   未完成 \(failed.count) 个"
+                if !failed.isEmpty {
+                    let lines = failed.map(\.detail).joined(separator: "\n")
+                    showError("\(failed.count) 个 Skill 未完成更新", lines, backups: true)
+                }
+            } else {
+                let changes = response.filter { $0.status == "outdated" }.count
+                let other = response.filter { !["outdated", "up_to_date"].contains($0.status) }.count
+                progress.message = "已检查 \(response.count) 个   ·   \(changes) 个有更新   ·   \(other) 个未能确认"
+            }
+        case .failure(let error):
+            progress.message = error.localizedDescription
+            showError(update ? "更新失败" : "检查失败", progress.message, backups: update)
+        }
+        appendLog("\(progress.message)   ·   用时 \(Int(-started.timeIntervalSinceNow)) 秒")
+        checking = false
+        updating = false
+        if update { readSkills() }
+        filter()
     }
 
     private func showError(_ title: String, _ detail: String, backups: Bool = false) {

@@ -8,7 +8,8 @@ struct Problem: LocalizedError {
 
 enum Command {
     static func run(_ path: String, _ arguments: [String], timeout: Int = 4,
-                    environment: [String: String] = [:], allowExitOne: Bool = false) throws -> String {
+                    environment: [String: String] = [:], allowExitOne: Bool = false,
+                    onLine: (@Sendable (String) -> Void)? = nil) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -21,7 +22,9 @@ enum Command {
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        let diagnostics = onLine.map { _ in Pipe() }
+        if let diagnostics { process.standardError = diagnostics }
+        else { process.standardError = FileHandle.nullDevice }
         let finished = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in finished.signal() }
         try process.run()
@@ -30,8 +33,29 @@ enum Command {
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout), execute: watchdog)
         defer { watchdog.cancel() }
+        // Drain stderr while reading stdout so a full pipe cannot block the CLI's JSON response.
+        let readers = DispatchGroup()
+        if let diagnostics, let onLine {
+            DispatchQueue.global().async(group: readers) {
+                var line = [UInt8]()
+                func flush() {
+                    if !line.isEmpty { onLine(String(decoding: line, as: UTF8.self)) }
+                    line.removeAll(keepingCapacity: true)
+                }
+                while true {
+                    let chunk = diagnostics.fileHandleForReading.availableData
+                    if chunk.isEmpty { break }
+                    for byte in chunk {
+                        if byte == 10 || byte == 13 { flush() }
+                        else if line.count < 4096 { line.append(byte) }
+                    }
+                }
+                flush()
+            }
+        }
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         finished.wait()
+        readers.wait()
         let name = URL(fileURLWithPath: path).lastPathComponent
         guard process.terminationReason == .exit else { throw Problem("\(name) 超时或被终止") }
         guard process.terminationStatus == 0 || (allowExitOne && process.terminationStatus == 1 && !data.isEmpty)

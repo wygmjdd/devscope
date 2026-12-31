@@ -1,10 +1,43 @@
 import Foundation
+import os
 
 @main enum Checks {
     static func main() throws {
         testPorts()
         try testLibrary()
+        try testProgress()
         print("DevScope checks passed")
+    }
+
+    static func testProgress() throws {
+        let received = OSAllocatedUnfairLock(initialState: [String]())
+        let script = #"printf 'Fetching 2 sources…\r\n%131072s\n最后一行' >&2; printf '[]'; exit 1"#
+        let json = try Command.run("/bin/sh", ["-c", script], allowExitOne: true) { line in
+            received.withLock { $0.append(line) }
+        }
+        let lines = received.withLock { $0 }
+        assert(json == "[]" && lines.count == 3 && lines[1].count == 4096 && lines.last == "最后一行")
+
+        var progress = SkillProgress()
+        func feed(_ line: String) { _ = progress.receive(.output(line)) }
+        feed(lines[0])
+        assert(progress.message.contains("2 个来源") && progress.fraction == nil)
+        feed("Checking skills from source: owner/first")
+        feed("Checking skills from source: owner/second")
+        assert(progress.message.contains("2/2") && progress.fraction == 0.5)
+        feed("Found 2 global update(s)")
+        feed("Downloading 2 sources…")
+        assert(progress.message.contains("下载") && progress.fraction == nil)
+        feed("Updating first…")
+        assert(progress.message.contains("1/2") && progress.message.contains("first"))
+        feed("  \u{1B}[32m✓\u{1B}[0m Updated first")
+        assert(progress.fraction == 0.5)
+        feed("  ✗ Failed to update second")
+        assert(progress.fraction == 1)
+        assert(SkillProgress.clean("https://id:secret@example.com token=secret") == "https://***@example.com ***")
+        let data = Data(#"{"name":"demo","status":"outdated","hash":"111","latestHash":"222"}"#.utf8)
+        let result = try JSONDecoder().decode(UpdateResult.self, from: data)
+        assert(result.detail.contains("111 → 222") && !result.current)
     }
 
     static func testPorts() {
@@ -107,7 +140,12 @@ import Foundation
         let skill = selected[0]
         assert(skill.kind == .managed && skill.hosts == ["Agents", "Claude Code"])
         assert(skill.name == "sample" && skill.summary == "first line second line")
-        let backup = try library.backup(selected)
+        var progress = SkillProgress()
+        var copying = [String]()
+        let backup = try library.backup(selected) { event in
+            if let message = progress.receive(event) { copying.append(message) }
+        }
+        assert(copying.count == 2 && copying[1].contains("2/2") && copying[1].contains("second"))
         let second = try String(contentsOf: backup.appendingPathComponent("second/SKILL.md"), encoding: .utf8)
         assert(second == manifest)
         let file = try String(contentsOf: backup.appendingPathComponent("sample/SKILL.md"), encoding: .utf8)
