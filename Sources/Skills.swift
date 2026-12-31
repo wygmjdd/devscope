@@ -149,6 +149,8 @@ struct UpdateResult: Decodable {
     let error: String?
     let reason: String?
 
+    var current: Bool { status == "updated" || status == "up_to_date" }
+
     var label: String {
         switch status {
         case "updated": "已更新"
@@ -156,24 +158,28 @@ struct UpdateResult: Decodable {
         case "outdated": "有更新"
         case "missing": "未安装"
         case "skipped": "已跳过"
-        default: "检查失败"
+        default: "失败"
         }
     }
 }
 
 extension SkillLibrary {
-    func backup(_ skill: Skill) throws -> URL {
+    func backup(_ selected: [Skill]) throws -> URL {
         let fm = FileManager.default
         let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let dir = backupFolder.appendingPathComponent("\(now)-\(skill.key)")
+        let name = selected.count == 1 ? selected[0].key : "batch"
+        let dir = backupFolder.appendingPathComponent("\(now)-\(name)-\(UUID().uuidString.prefix(6))")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try fm.copyItem(at: skill.folder, to: dir.appendingPathComponent(skill.key))
         try fm.copyItem(at: lockFile, to: dir.appendingPathComponent(lockFile.lastPathComponent))
+        for skill in selected {
+            try fm.copyItem(at: skill.folder, to: dir.appendingPathComponent(skill.key))
+        }
         return dir
     }
 
     func run(_ selected: [Skill], update: Bool) throws -> [UpdateResult] {
-        guard !selected.isEmpty, !update || selected.count == 1 else { throw Problem("未选择可操作的 Skill") }
+        guard !selected.isEmpty, Set(selected.map { $0.key.lowercased() }).count == selected.count
+        else { throw Problem("请选择有效且不重复的 Skill") }
         let locked = try sources()
         for skill in selected {
             let expected = home.appendingPathComponent(".agents/skills/" + skill.key)
@@ -184,7 +190,7 @@ extension SkillLibrary {
         }
         let npx = "/opt/homebrew/bin/npx"
         guard FileManager.default.isExecutableFile(atPath: npx) else { throw Problem("找不到 \(npx)，请检查 Node.js 安装") }
-        if update { _ = try backup(selected[0]) }
+        if update { _ = try backup(selected) }
         let args = ["--yes", "--prefer-offline", "skills@1.12.2", update ? "update" : "check",
                     "--global", "--json", "--no-config"] + (update ? ["--yes"] : []) + selected.map(\.key)
         let text = try Command.run(npx, args, timeout: 120,
@@ -192,9 +198,6 @@ extension SkillLibrary {
         guard let results = try? JSONDecoder().decode([UpdateResult].self, from: Data(text.utf8)),
               results.map(\.name).sorted() == selected.map(\.key).sorted()
         else { throw Problem("未收到完整的更新结果，请检查网络和安装记录") }
-        if update && !["updated", "up_to_date"].contains(results[0].status) {
-            throw Problem(results[0].error ?? results[0].reason ?? "更新未完成")
-        }
         return results
     }
 }

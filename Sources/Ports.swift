@@ -6,17 +6,23 @@ struct Endpoint: Hashable {
     let number: UInt16
 }
 
+struct Container: Hashable {
+    let id: String
+    let name: String
+}
+
 struct Port: Equatable {
     let endpoint: Endpoint
     let pid: Int32
     let process: String
     let addresses: [String]
     let directory: String?
-    let container: String?
+    let container: Container?
+    let processStart: UInt64?
 
     var isDocker: Bool { process.hasPrefix("com.docker.") }
     var service: String {
-        if let container { return container }
+        if let container { return container.name }
         guard let directory else { return process }
         let url = URL(fileURLWithPath: directory)
         let name = url.lastPathComponent
@@ -90,19 +96,22 @@ enum Ports {
         return sockets
     }
 
-    static func containers(_ text: String) -> [Endpoint: [String: String]] {
-        var names: [Endpoint: [String: String]] = [:]
+    static let dockerHost = "unix://" + NSHomeDirectory() + "/.docker/run/docker.sock"
+
+    static func containers(_ text: String) -> [Endpoint: [String: Container]] {
+        var names: [Endpoint: [String: Container]] = [:]
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t")
-            guard parts.count == 2 else { continue }
-            for mapping in parts[1].components(separatedBy: ", ") {
+            guard parts.count == 3, parts[0].count == 64, parts[0].allSatisfy(\.isHexDigit) else { continue }
+            let container = Container(id: String(parts[0]), name: String(parts[1]))
+            for mapping in parts[2].components(separatedBy: ", ") {
                 let pair = mapping.components(separatedBy: "->")
                 guard pair.count == 2, let colon = pair[0].lastIndex(of: ":"),
                       let number = UInt16(pair[0][pair[0].index(after: colon)...]),
                       let transport = pair[1].split(separator: "/").last else { continue }
                 let ip = pair[0][..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
                 let key = Endpoint(transport: transport.uppercased(), number: number)
-                names[key, default: [:]][ip == "0.0.0.0" || ip == "::" ? "*" : ip] = String(parts[0])
+                names[key, default: [:]][ip == "0.0.0.0" || ip == "::" ? "*" : ip] = container
             }
         }
         return names
@@ -152,12 +161,10 @@ enum Ports {
             sockets = parseLSOF(text)
             guard !sockets.isEmpty else { throw Problem("未读取到端口，请检查系统权限并重试") }
         }
-        var docker: [Endpoint: [String: String]] = [:]
-        let socket = NSHomeDirectory() + "/.docker/run/docker.sock"
+        var docker: [Endpoint: [String: Container]] = [:]
         if sockets.keys.contains(where: { $0.name.hasPrefix("com.docker.") }),
-           FileManager.default.fileExists(atPath: socket),
            let output = try? Command.run("/usr/local/bin/docker",
-              ["-H", "unix://" + socket, "ps", "--format", "{{.Names}}\t{{.Ports}}"], timeout: 2) {
+              ["-H", dockerHost, "ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Ports}}"], timeout: 2) {
             docker = containers(output)
         }
         let ports = sockets.map { key, hosts in
@@ -166,10 +173,10 @@ enum Ports {
             let name = n > 0 ? String(decoding: buffer.prefix(n), as: UTF8.self) : key.name
             let addresses = hosts.sorted()
             let mapped = addresses.compactMap { docker[key.endpoint]?[$0] }
-            let container = name.hasPrefix("com.docker.") ? Set(mapped).sorted().joined(separator: ", ") : ""
+            let unique = name.hasPrefix("com.docker.") && mapped.count == addresses.count && Set(mapped).count == 1
             return Port(endpoint: key.endpoint, pid: key.pid, process: name,
                         addresses: addresses, directory: project(key.pid, process: name),
-                        container: container.isEmpty ? nil : container)
+                        container: unique ? mapped.first : nil, processStart: Port.startTime(key.pid))
         }.sorted {
             ($0.endpoint.number, $0.endpoint.transport, $0.pid) < ($1.endpoint.number, $1.endpoint.transport, $1.pid)
         }

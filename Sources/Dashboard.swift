@@ -14,6 +14,7 @@ import AppKit
     let search = NSSearchField()
     let reload = NSButton()
     let check = NSButton()
+    let batch = NSButton()
     let header = ListCell(header: true)
     let scroll = NSScrollView()
     let table = NSTableView()
@@ -34,7 +35,12 @@ import AppKit
     private var skillMessage = ""
     private(set) var updating = false
     private var checking = false
-    private var busy: Bool { updating || checking }
+    private(set) var stopping = false
+    private var portMessage: String?
+    private var busy: Bool { updating || checking || stopping }
+    private var candidates: [Skill] {
+        skills.filter { $0.kind == .managed && results[$0.key]?.current != true }
+    }
 
     override func loadView() {
         view = Canvas(frame: NSRect(x: 0, y: 0, width: 1070, height: 702))
@@ -57,6 +63,11 @@ import AppKit
         check.bezelStyle = .rounded
         check.target = self
         check.action = #selector(checkUpdates)
+        batch.title = "批量更新"
+        batch.bezelStyle = .rounded
+        batch.target = self
+        batch.action = #selector(requestBatch)
+        batch.toolTip = "选择当前列表中支持更新的 Skill"
         empty.alignment = .center
         hint.alignment = .right
 
@@ -75,7 +86,7 @@ import AppKit
         scroll.hasVerticalScroller = true
         scroll.automaticallyAdjustsContentInsets = false
         for v in [sidebar, logo, brand, services, tools, auto, heading, summary, search, reload,
-                  check, header, scroll, empty, footer, hint] { view.addSubview(v) }
+                  check, batch, header, scroll, empty, footer, hint] { view.addSubview(v) }
         for (i, button) in navigation.enumerated() {
             button.tag = i
             button.target = self
@@ -108,11 +119,12 @@ import AppKit
                                   width: 178, height: 36)
         }
         auto.frame = NSRect(x: 21, y: height - 43, width: 170, height: 26)
-        heading.frame = NSRect(x: edge + 6, y: 44, width: width - 390, height: 36)
+        heading.frame = NSRect(x: edge + 6, y: 44, width: width - 490, height: 36)
         summary.frame = NSRect(x: edge + 7, y: 84, width: width - 10, height: 23)
         reload.frame = NSRect(x: right - 38, y: 44, width: 34, height: 34)
         search.frame = NSRect(x: right - 267, y: 46, width: 218, height: 30)
-        check.frame = NSRect(x: right - 372, y: 46, width: 96, height: 30)
+        check.frame = NSRect(x: right - 474, y: 46, width: 96, height: 30)
+        batch.frame = NSRect(x: right - 372, y: 46, width: 96, height: 30)
         scroll.frame = NSRect(x: edge, y: 151, width: width, height: height - 198)
         header.frame = NSRect(x: edge, y: 119, width: scroll.contentSize.width, height: 32)
         table.tableColumns.first?.width = scroll.contentSize.width
@@ -138,6 +150,7 @@ import AppKit
         heading.stringValue = section.item.title
         header.setHeader(skills: isSkill)
         check.isHidden = ![.skills, .managed].contains(section)
+        batch.isHidden = check.isHidden
         search.placeholderString = isSkill ? "搜索名称、来源或说明" : "搜索端口、项目或 PID"
         hint.stringValue = isSkill ? "双击在访达中显示" : "双击复制地址"
         table.rowHeight = isSkill ? 62 : 50
@@ -183,7 +196,9 @@ import AppKit
     }
 
     private func updateFooter() {
-        reload.isEnabled = section.isSkill ? !busy && !reading : !scanning
+        reload.isEnabled = section.isSkill ? !busy && !reading : !scanning && !stopping
+        batch.isEnabled = !busy && !reading && !candidates.isEmpty
+        batch.title = updating ? "更新中…" : "批量更新"
         check.isEnabled = !busy && !reading && catalog.skills.contains(where: { $0.kind == .managed })
         check.title = checking ? "检查中…" : "检查更新"
         footer.textColor = .secondaryLabelColor
@@ -192,6 +207,9 @@ import AppKit
         } else if let portError {
             footer.textColor = .systemRed
             footer.stringValue = "刷新失败，\(portError)"
+        } else if let portMessage {
+            footer.stringValue = portMessage
+            footer.textColor = .sea
         } else if let scanned {
             let time = scanned.formatted(date: .omitted, time: .standard)
             footer.stringValue = "\(time) 已刷新   ·   \(snapshot.limited ? "当前用户可见" : "本机")   ·   按协议和端口号计数"
@@ -215,7 +233,7 @@ import AppKit
     }
 
     private func readPorts() {
-        guard !scanning else { return }
+        guard !scanning && !stopping else { return }
         scanning = true
         updateFooter()
         Task {
@@ -266,10 +284,13 @@ import AppKit
         let cell = table.makeView(withIdentifier: .init("cell"), owner: nil) as? ListCell ?? ListCell()
         if section.isSkill {
             let skill = skills[row]
-            cell.show(skill, result: results[skill.key], busy: busy)
-            cell.update.target = self
-            cell.update.action = #selector(requestUpdate)
-        } else { cell.show(ports[row]) }
+            cell.show(skill, result: results[skill.key], busy: busy || reading)
+            cell.operation.action = #selector(requestUpdate)
+        } else {
+            cell.show(ports[row], stopping: busy)
+            cell.operation.action = #selector(requestStop)
+        }
+        cell.operation.target = self
         cell.action.target = self
         cell.action.action = #selector(rowAction)
         return cell
@@ -297,13 +318,70 @@ import AppKit
         }
     }
 
+    @objc func requestStop(_ sender: NSButton) {
+        let row = table.row(for: sender)
+        guard !busy, !section.isSkill, ports.indices.contains(row), let window = view.window else { return }
+        let entry = ports[row]
+        guard entry.stopRestriction == nil else { return }
+        let affected = entry.affected(in: snapshot.rows)
+        let list = affected.map { "\($0.endpoint.transport) \($0.endpoint.number)" }.joined(separator: "、")
+        let alert = NSAlert()
+        alert.messageText = "停止 \(entry.service)？"
+        alert.informativeText = "\(entry.stopExplanation)\n\n受影响的端口\n\(list)"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "停止").hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn, let self else { return }
+            self.stop(entry, affected: affected)
+        }
+    }
+
+    private func stop(_ entry: Port, affected: [Port]) {
+        stopping = true
+        portMessage = "正在停止 \(entry.service)…"
+        filter()
+        Task { [self] in
+            do {
+                try await Task.detached { try entry.stop(confirmed: affected) }.value
+                portMessage = "已停止 \(entry.service)"
+            } catch {
+                portMessage = nil
+                showError("未能确认服务已停止", error.localizedDescription)
+            }
+            stopping = false
+            filter()
+            readPorts()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, !self.stopping else { return }
+                self.portMessage = nil
+                self.updateFooter()
+            }
+        }
+    }
+
     @objc func checkUpdates() {
         runSkills(catalog.skills.filter { $0.kind == .managed }, update: false)
     }
 
+    @objc func requestBatch() {
+        let selected = candidates
+        guard !busy, !reading, !selected.isEmpty, let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "批量更新 Skills"
+        alert.informativeText = "请勾选信任的来源。将先备份所有选中目录和安装记录，再检查并更新。更新会影响共享应用，可能覆盖本地修改。"
+        let picker = BatchPicker(skills: selected, confirm: alert.addButton(withTitle: "更新选中项"))
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn {
+                self?.runSkills(picker.indices.map { selected[$0] }, update: true)
+            }
+        }
+    }
+
     @objc func requestUpdate(_ sender: NSButton) {
         let row = table.row(for: sender)
-        guard skills.indices.contains(row), !busy, let window = view.window else { return }
+        guard section.isSkill, skills.indices.contains(row), !busy, !reading, let window = view.window else { return }
         let skill = skills[row]
         let alert = NSAlert()
         alert.messageText = "更新 \(skill.name)？"
@@ -316,38 +394,50 @@ import AppKit
     }
 
     private func runSkills(_ selected: [Skill], update: Bool) {
-        guard !busy, !selected.isEmpty else { return }
+        guard !busy, !reading, !selected.isEmpty else { return }
         checking = !update
         updating = update
-        skillMessage = update ? "正在备份并更新 \(selected[0].name)…" : "正在检查 \(selected.count) 个 Skill…"
+        let target = selected.count == 1 ? selected[0].name : "\(selected.count) 个 Skill"
+        skillMessage = update ? "正在备份并更新 \(target)…" : "正在检查 \(target)…"
         filter()
         Task {
             do {
                 let response = try await Task.detached { [library] in try library.run(selected, update: update) }.value
                 for result in response { results[result.name] = result }
-                if update { skillMessage = "\(response[0].name)  ·  \(response[0].label)  ·  已备份原文件" }
-                else {
+                if update {
+                    let updated = response.filter { $0.status == "updated" }.count
+                    let failed = response.filter { !$0.current }
+                    let latest = response.count - updated - failed.count
+                    skillMessage = "已更新 \(updated) 个   ·   已是最新 \(latest) 个   ·   未完成 \(failed.count) 个"
+                    if !failed.isEmpty {
+                        let lines = failed.map { "\($0.name)  ·  \($0.error ?? $0.reason ?? $0.label)" }
+                        showError("\(failed.count) 个 Skill 未完成更新", lines.joined(separator: "\n"), backups: true)
+                    }
+                } else {
                     let changes = response.filter { $0.status == "outdated" }.count
                     let other = response.filter { !["outdated", "up_to_date"].contains($0.status) }.count
                     skillMessage = "已检查 \(response.count) 个   ·   \(changes) 个有更新   ·   \(other) 个未能确认"
                 }
             } catch {
                 skillMessage = error.localizedDescription
-                if let window = view.window {
-                    let alert = NSAlert()
-                    alert.messageText = update ? "更新失败" : "检查失败"
-                    alert.informativeText = error.localizedDescription
-                    alert.addButton(withTitle: "关闭")
-                    if update { alert.addButton(withTitle: "查看备份") }
-                    alert.beginSheetModal(for: window) { [library] choice in
-                        if choice == .alertSecondButtonReturn { NSWorkspace.shared.open(library.backupFolder) }
-                    }
-                }
+                showError(update ? "更新失败" : "检查失败", error.localizedDescription, backups: update)
             }
             checking = false
             updating = false
-            if section.isSkill { filter() }
             if update { readSkills() }
+            filter()
+        }
+    }
+
+    private func showError(_ title: String, _ detail: String, backups: Bool = false) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "关闭")
+        if backups { alert.addButton(withTitle: "查看备份") }
+        alert.beginSheetModal(for: window) { [library] choice in
+            if choice == .alertSecondButtonReturn { NSWorkspace.shared.open(library.backupFolder) }
         }
     }
 }

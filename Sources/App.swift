@@ -62,9 +62,9 @@ import AppKit
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard dashboard.updating else { return .terminateNow }
+        guard dashboard.updating || dashboard.stopping else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "正在更新 Skill，请在更新结束后退出。"
+        alert.messageText = dashboard.stopping ? "正在停止服务，请稍后退出。" : "正在更新 Skill，请在更新结束后退出。"
         alert.runModal()
         window.makeKeyAndOrderFront(nil)
         return .terminateCancel

@@ -52,12 +52,29 @@ import Foundation
         n*:3000
         """)
         assert(fallback == parsed)
+        let api = Container(id: String(repeating: "a", count: 64), name: "api")
+        let dns = Container(id: String(repeating: "b", count: 64), name: "dns")
         let docker = Ports.containers("""
-        api\t127.0.0.1:3000->80/tcp, [::1]:3000->80/tcp, 9000/tcp
-        dns\t0.0.0.0:3000->53/udp
+        \(api.id)\tapi\t127.0.0.1:3000->80/tcp, [::1]:3000->80/tcp, 9000/tcp
+        \(dns.id)\tdns\t0.0.0.0:3000->53/udp
         """)
-        assert(docker[tcp] == ["127.0.0.1": "api", "::1": "api"])
-        assert(docker[udp] == ["*": "dns"])
+        assert(docker[tcp] == ["127.0.0.1": api, "::1": api])
+        assert(docker[udp] == ["*": dns])
+
+        func row(_ endpoint: Endpoint, _ process: String, _ container: Container? = nil, dir: String? = nil) -> Port {
+            Port(endpoint: endpoint, pid: 42, process: process, addresses: ["*"],
+                 directory: dir, container: container, processStart: 100)
+        }
+        let backend = "com.docker.backend"
+        let a = row(tcp, backend, api), b = row(udp, backend, dns)
+        assert(a.affected(in: [a, b]) == [a])
+        assert(row(tcp, backend).stopRestriction != nil)
+        let node = row(tcp, "node")
+        assert(node.affected(in: [node, row(udp, "node")]).count == 2)
+        assert(Port.startTime(1) == nil && Port.startTime(getpid()) == nil)
+        let base = NSHomeDirectory() + "/work/msxf/imorph/"
+        assert(row(tcp, "node", dir: base + "ai-insight-web").stopExplanation.contains("stop-web"))
+        assert(row(tcp, "java", dir: base + "ai-chat-insight/insight-app").stopRestriction != nil)
     }
 
     static func testLibrary() throws {
@@ -72,6 +89,7 @@ import Foundation
             try manifest.write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
         }
         try put(".agents/skills/sample")
+        try put(".agents/skills/second")
         try put(".codex/skills/.system/native")
         try put(".codex/skills/sample")
         try put(".cursor/plugins/cache/market/plugin/version/skills/one")
@@ -80,18 +98,29 @@ import Foundation
         try fm.createSymbolicLink(atPath: home.appendingPathComponent(".claude/skills/sample").path,
                                   withDestinationPath: "../../.agents/skills/sample")
         let source = #"{"source":"owner/sample","sourceUrl":"https://github.com/owner/sample.git","sourceType":"github","skillPath":"SKILL.md"}"#
-        let lock = #"{"version":3,"skills":{"sample":\#(source),"--unsafe":\#(source)}}"#
+        let lock = #"{"version":3,"skills":{"sample":\#(source),"second":\#(source),"--unsafe":\#(source)}}"#
         try lock.write(to: library.lockFile, atomically: true, encoding: .utf8)
         let catalog = library.scan()
-        assert(catalog.skills.count == 5 && catalog.warning == nil)
-        assert(catalog.skills.filter { $0.kind == .managed }.count == 1)
-        let skill = catalog.skills[0]
+        assert(catalog.skills.count == 6 && catalog.warning == nil)
+        let selected = catalog.skills.filter { $0.kind == .managed }
+        assert(selected.map(\.key) == ["sample", "second"])
+        let skill = selected[0]
         assert(skill.kind == .managed && skill.hosts == ["Agents", "Claude Code"])
         assert(skill.name == "sample" && skill.summary == "first line second line")
-        let backup = try library.backup(skill)
+        let backup = try library.backup(selected)
+        let second = try String(contentsOf: backup.appendingPathComponent("second/SKILL.md"), encoding: .utf8)
+        assert(second == manifest)
         let file = try String(contentsOf: backup.appendingPathComponent("sample/SKILL.md"), encoding: .utf8)
         let saved = try String(contentsOf: backup.appendingPathComponent(".skill-lock.json"), encoding: .utf8)
         assert(file == manifest && saved == lock)
+        for invalid in [[], [skill, skill], [skill, catalog.skills.last!]] {
+            do {
+                _ = try library.run(invalid, update: true)
+                assertionFailure("Invalid batches must not invoke the updater")
+            } catch is Problem {}
+        }
+        let backups = try fm.contentsOfDirectory(atPath: library.backupFolder.path)
+        assert(backups.count == 1)
         try "{}".write(to: library.lockFile, atomically: true, encoding: .utf8)
         assert(library.scan().warning != nil)
         try #"{"skills":{}}"#.write(to: library.lockFile, atomically: true, encoding: .utf8)

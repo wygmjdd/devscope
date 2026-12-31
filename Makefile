@@ -1,5 +1,5 @@
 APP = .build/DevScope.app
-CORE = Sources/Command.swift Sources/Ports.swift Sources/Skills.swift
+CORE = Sources/Command.swift Sources/Ports.swift Sources/Stop.swift Sources/Skills.swift
 SWIFT = swiftc -swift-version 6 -target arm64-apple-macos14.0
 BINARY = $(APP)/Contents/MacOS/DevScope
 

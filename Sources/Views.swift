@@ -115,7 +115,7 @@ final class ListCell: NSTableCellView {
     let host = label("", 12, .regular, .secondaryLabelColor)
     let status = label("", 13, .regular, .secondaryLabelColor)
     let action = NSButton()
-    let update = NSButton()
+    let operation = NSButton()
     let icon = NSImageView()
     var skills = false
     var header = false
@@ -125,13 +125,13 @@ final class ListCell: NSTableCellView {
         self.header = header
         icon.setAccessibilityElement(false)
         identifier = .init("cell")
-        for view in [port, proto, primary, secondary, source, host, status, icon, action, update] { addSubview(view) }
+        for view in [port, proto, primary, secondary, source, host, status, icon, action, operation] { addSubview(view) }
         if header {
             for field in [port, proto, primary, source, status] {
                 field.font = .systemFont(ofSize: 12, weight: .medium)
                 field.textColor = .secondaryLabelColor
             }
-            update.isHidden = true
+            operation.isHidden = true
             action.isHidden = true
         } else {
             port.font = .monospacedSystemFont(ofSize: 15, weight: .semibold)
@@ -140,10 +140,9 @@ final class ListCell: NSTableCellView {
             action.bezelStyle = .regularSquare
             action.imagePosition = .imageOnly
             action.contentTintColor = .secondaryLabelColor
-            update.bezelStyle = .rounded
-            update.controlSize = .small
-            update.title = "更新"
-            update.isHidden = true
+            operation.bezelStyle = .rounded
+            operation.controlSize = .small
+            operation.isHidden = true
         }
     }
 
@@ -159,7 +158,7 @@ final class ListCell: NSTableCellView {
         needsLayout = true
     }
 
-    func show(_ entry: Port) {
+    func show(_ entry: Port, stopping: Bool) {
         skills = false
         port.stringValue = String(entry.endpoint.number)
         proto.stringValue = entry.endpoint.transport
@@ -175,7 +174,12 @@ final class ListCell: NSTableCellView {
         icon.contentTintColor = entry.isDocker ? .systemBlue : entry.directory != nil ? .sea : .secondaryLabelColor
         toolTip = [entry.service, entry.process + "  ·  PID " + String(entry.pid), entry.address, entry.directory]
             .compactMap { $0 }.joined(separator: "\n")
-        update.isHidden = true
+        operation.title = "停止"
+        operation.isHidden = false
+        operation.isEnabled = !stopping && entry.stopRestriction == nil
+        operation.toolTip = entry.stopRestriction ?? "停止服务并关闭它占用的端口"
+        operation.setAccessibilityLabel("停止 \(entry.service)，端口 \(entry.endpoint.number)")
+        operation.setAccessibilityHelp(operation.toolTip)
         action.image = symbol("doc.on.doc", size: 14)
         action.toolTip = "复制本机地址和端口"
         action.setAccessibilityLabel("复制端口 \(entry.endpoint.number) 的地址")
@@ -200,9 +204,12 @@ final class ListCell: NSTableCellView {
         status.textColor = result?.status == "outdated" ? .sea : .secondaryLabelColor
         toolTip = [skill.name, skill.summary, skill.host, skill.folder.path, result?.error, result?.reason]
             .compactMap { $0 }.joined(separator: "\n\n")
-        update.isHidden = skill.kind != .managed || result?.status == "up_to_date" || result?.status == "updated"
-        update.isEnabled = !busy
-        update.setAccessibilityLabel("更新 \(skill.name)")
+        operation.title = "更新"
+        operation.isHidden = skill.kind != .managed || result?.current == true
+        operation.toolTip = nil
+        operation.setAccessibilityHelp(nil)
+        operation.isEnabled = !busy
+        operation.setAccessibilityLabel("更新 \(skill.name)")
         action.image = symbol("folder", size: 15)
         action.toolTip = "在访达中显示"
         action.setAccessibilityLabel("在访达中显示 \(skill.name)")
@@ -214,8 +221,8 @@ final class ListCell: NSTableCellView {
         super.layout()
         let w = bounds.width, y = bounds.midY
         let nameX: CGFloat = skills ? 10 : 150
-        let sourceX = skills ? w * 0.51 : w - 288
-        let stateX = w - (skills ? 128 : 112)
+        let sourceX = skills ? w * 0.51 : w - 316
+        let stateX = w - (skills ? 128 : 178)
         let indent: CGFloat = (header || skills) ? 0 : 30
         let sub = !header && !secondary.stringValue.isEmpty
         let hasHost = skills && !header && !host.stringValue.isEmpty
@@ -232,8 +239,9 @@ final class ListCell: NSTableCellView {
         secondary.frame = NSRect(x: primary.frame.minX, y: y + 1, width: primary.frame.width, height: 18)
         source.frame = NSRect(x: sourceX, y: y - (hasHost ? 20 : 10), width: max(0, stateX - sourceX - 14), height: 20)
         host.frame = NSRect(x: sourceX, y: y + 1, width: source.frame.width, height: 18)
-        status.frame = NSRect(x: stateX, y: y - (update.isHidden ? 10 : 21), width: skills ? 78 : 66, height: 20)
-        update.frame = NSRect(x: stateX - 4, y: y - (status.stringValue.isEmpty ? 13 : 1), width: 66, height: 26)
+        let stacked = skills && !operation.isHidden && !status.stringValue.isEmpty
+        status.frame = NSRect(x: stateX, y: y - (stacked ? 21 : 10), width: skills ? 78 : 66, height: 20)
+        operation.frame = NSRect(x: skills ? stateX - 4 : w - 110, y: y - (stacked ? 1 : 13), width: 66, height: 26)
         action.frame = NSRect(x: w - 38, y: y - 15, width: 32, height: 30)
     }
 
@@ -246,5 +254,43 @@ final class ListCell: NSTableCellView {
         }
         NSColor.separatorColor.withAlphaComponent(0.25).setFill()
         NSRect(x: 8, y: bounds.height - 1, width: bounds.width - 16, height: 0.5).fill()
+    }
+}
+
+final class BatchPicker: NSScrollView {
+    private let choices: [NSButton]
+    private let confirm: NSButton
+
+    init(skills: [Skill], confirm: NSButton) {
+        self.confirm = confirm
+        choices = skills.map {
+            NSButton(checkboxWithTitle: "\($0.key)   ·   \($0.source)", target: nil, action: nil)
+        }
+        let height = CGFloat(choices.count) * 28
+        super.init(frame: NSRect(x: 0, y: 0, width: 430, height: min(height, 280)))
+        hasVerticalScroller = true
+        drawsBackground = false
+        let list = Canvas(frame: NSRect(x: 0, y: 0, width: 408, height: height))
+        for (i, box) in choices.enumerated() {
+            box.frame = NSRect(x: 0, y: CGFloat(i) * 28, width: 408, height: 28)
+            box.state = .on
+            box.target = self
+            box.action = #selector(changed)
+            box.toolTip = box.title
+            box.cell?.lineBreakMode = .byTruncatingTail
+            list.addSubview(box)
+        }
+        documentView = list
+        changed()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    var indices: [Int] { choices.indices.filter { choices[$0].state == .on } }
+
+    @objc private func changed() {
+        let count = indices.count
+        confirm.isEnabled = count > 0
+        confirm.title = "更新 \(count) 项"
     }
 }
