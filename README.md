@@ -1,6 +1,6 @@
 # DevScope
 
-在一个 macOS 窗口查看本机端口、管理 AI Skills 和打开惠普随身 Wi-Fi 控制面板。应用使用 Swift 6、AppKit 和 WebKit，面向 Apple Silicon。关闭窗口即退出，无常驻后台服务，无需管理员权限。
+在一个 macOS 窗口查看本机端口、管理 AI Skills 和查看惠普随身 Wi-Fi 的状态。应用使用 Swift 6、AppKit 和 WebKit，面向 Apple Silicon。关闭窗口即退出，无常驻后台服务，无需管理员权限。
 
 ## 使用
 
@@ -9,11 +9,18 @@
 - 在 Skills 页搜索名称、说明、来源或安装路径。双击行在访达中定位 `SKILL.md`。悬停可看完整说明和路径。
 - 选中一行后按 `⌘Return` 也能执行双击操作。
 
-### 惠普随身 Wi-Fi
+### 惠普 HP-MF20 随身 Wi-Fi
+
+原生概览展示电池电量、蜂窝信号、运营商、网络类型、连接状态、已用和剩余流量、下载和上传速度，以及联网设备数量、名称和局域网 IPv4 地址。短信只显示未读数。
 
 1. 确认 Mac 已连接到自己的随身 Wi-Fi。其他网络也可能使用 `192.168.0.1`，仅凭这个地址无法识别设备。
-2. 按 `⌘3`，点“打开控制面板”。地址已固定，启动应用和切换到此页都不会主动连接。默认使用 HTTP，传输未加密。若设备支持受信任的 HTTPS，请优先选 HTTPS。构建只为 `192.168.0.1` 声明了 [HTTP 例外](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsexceptiondomains)，保留系统的证书校验。
-3. 首次在设备原网页中登录。如果页面有“保持登录”选项，可自行勾选。按 `⌘R` 回到设备首页。关闭面板或切换栏目会卸载网页。
+2. 按 `⌘3`，点“连接设备”。启动应用和切换到此页都不会主动连接。默认使用 HTTP，传输未加密。若设备支持受信任的 HTTPS，请优先选 HTTPS。构建只为 `192.168.0.1` 声明了 [HTTP 例外](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsexceptiondomains)，保留系统的证书校验。
+3. 如出现登录页，请自行登录。可按需勾选设备提供的“保持登录”。识别到登录页并读到状态后，应用会自动返回概览。
+4. 若流量或设备列表单独显示，点“设备网页”，切到相应页面后点“返回概览”。按 `⌘R` 重新加载设备首页。点“结束查看”或切换栏目会卸载网页，清空本次概览数据。
+
+概览面向白色版 HP-MF20（B3YG6P3），目前只用模拟页面验证过。DevScope 在 [WebKit 隔离环境](https://developer.apple.com/documentation/webkit/wkcontentworld)中按标签和单位识别主页框架内可见的文字和表格。读取脚本不调用设备接口、不提交表单，也不扫描局域网。登录后网页自身仍可操作，使用时请留意页面按钮的作用。
+
+窗口在前台时每 3 秒重新读取当前页面，显示的是网页提供的速度和流量，更新频率取决于设备网页。标有“上次”的值来自本次查看期间较早的读数。未识别的值显示为“—”。不同固件的标签、图标、子框架或分页可能导致数据缺失。没有显示剩余流量时，应用不会推算套餐余额。
 
 DevScope 使用独立的 [WebKit 网站数据区](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init%28foridentifier%3A%29) 复用持久 Cookie 和网站数据。设备可能只发临时 Cookie，也可能在重启或超时后让登录失效。此时需要重新登录。点“清除登录状态…”并确认，只会移除本机面板的网站数据，不会改动设备或删除钥匙串条目。
 
@@ -63,4 +70,4 @@ open "$HOME/Applications/DevScope.app"
 
 离线测试会在临时目录构造 Skill 和安装记录，验证端口去重、协议过滤、Docker 映射、停止范围、软链接合并、更新来源校验与批量备份。测试不会停止已有服务或修改真实安装。
 
-`make test-wifi` 还会用系统 Python 3 启动仅绑定 `127.0.0.1` 的临时模拟页面，用独立的测试数据区验证 WebKit 加载、跨进程保留 Cookie 和清除会话。测试不访问实际设备，无需账号或密码。
+`make test-wifi` 还会用系统 Python 3 启动仅绑定 `127.0.0.1` 的模拟页面，用独立的测试数据区验证登录切换、状态识别、网速刷新、联网设备过滤、跨进程保留 Cookie 和清除会话。测试不访问实际设备，无需账号或密码。
