@@ -28,9 +28,8 @@ final class Canvas: NSView {
 }
 
 enum Section: Int, CaseIterable {
-    case ports, tcp, udp, docker, projects, wifi, skills, managed, local, bundled, plugins
+    case ports, tcp, udp, docker, projects, skills, managed, local, bundled, plugins
 
-    var isPort: Bool { rawValue < Self.wifi.rawValue }
     var isSkill: Bool { rawValue >= Self.skills.rawValue }
     var item: (title: String, icon: String) {
         switch self {
@@ -39,7 +38,6 @@ enum Section: Int, CaseIterable {
         case .udp: ("UDP 绑定", "dot.radiowaves.left.and.right")
         case .docker: ("Docker", "shippingbox")
         case .projects: ("开发项目", "terminal")
-        case .wifi: ("随身 Wi-Fi", "wifi.router")
         case .skills: ("全部 Skills", "square.grid.2x2")
         case .managed: ("支持更新", "arrow.down.circle")
         case .local: ("本地安装", "folder")
@@ -91,7 +89,6 @@ final class NavigationButton: NSButton {
                    operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         (section.item.title as NSString).draw(at: NSPoint(x: 39, y: 8), withAttributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: selected ? .semibold : .regular), .foregroundColor: ink])
-        guard section != .wifi else { return }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: selected ? NSColor.sea : .secondaryLabelColor]

@@ -35,7 +35,6 @@ import AppKit
         let view = menu("显示")
         for (title, action, key) in [
             ("全部端口", #selector(Dashboard.showPorts), "1"), ("全部 Skills", #selector(Dashboard.showSkills), "2"),
-            ("随身 Wi-Fi", #selector(Dashboard.showWiFi), "3"),
             ("搜索", #selector(Dashboard.find), "f"), ("刷新", #selector(Dashboard.refresh), "r"),
             ("复制地址或在访达中显示", #selector(Dashboard.actOnSelection), "\r")
         ] { view.addItem(withTitle: title, action: action, keyEquivalent: key).target = dashboard }

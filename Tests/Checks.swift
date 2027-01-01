@@ -2,15 +2,10 @@ import Foundation
 import os
 
 @main enum Checks {
-    static func main() async throws {
-        if CommandLine.arguments.dropFirst().first == "--wifi-fixture" {
-            try await testWiFiSession()
-            return
-        }
+    static func main() throws {
         testPorts()
         try testLibrary()
         try testProgress()
-        testWiFiSite()
         print("DevScope checks passed")
     }
 
