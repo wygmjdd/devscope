@@ -1,13 +1,23 @@
 # DevScope
 
-在一个 macOS 窗口查看本机服务端口和 AI Skills。应用使用 Swift 6 与 AppKit，面向 Apple Silicon。关闭窗口即退出，无常驻后台服务，无需管理员权限。
+在一个 macOS 窗口查看本机端口、管理 AI Skills 和打开惠普随身 Wi-Fi 控制面板。应用使用 Swift 6、AppKit 和 WebKit，面向 Apple Silicon。关闭窗口即退出，无常驻后台服务，无需管理员权限。
 
 ## 使用
 
-- 按 `⌘1` 查看端口，按 `⌘2` 查看 Skills。按 `⌘F` 搜索，按 `⌘R` 重新读取当前列表。
+- 按 `⌘1` 查看端口，按 `⌘2` 查看 Skills，按 `⌘3` 进入随身 Wi-Fi 页。列表支持 `⌘F` 搜索和 `⌘R` 刷新。
 - 在端口页搜索端口号、项目、进程、容器、地址或 PID。双击行复制地址和端口。通配地址按本机回环地址复制。
 - 在 Skills 页搜索名称、说明、来源或安装路径。双击行在访达中定位 `SKILL.md`。悬停可看完整说明和路径。
 - 选中一行后按 `⌘Return` 也能执行双击操作。
+
+### 惠普随身 Wi-Fi
+
+1. 确认 Mac 已连接到自己的随身 Wi-Fi。其他网络也可能使用 `192.168.0.1`，仅凭这个地址无法识别设备。
+2. 按 `⌘3`，点“打开控制面板”。地址已固定，启动应用和切换到此页都不会主动连接。默认使用 HTTP，传输未加密。若设备支持受信任的 HTTPS，请优先选 HTTPS。构建只为 `192.168.0.1` 声明了 [HTTP 例外](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsexceptiondomains)，保留系统的证书校验。
+3. 首次在设备原网页中登录。如果页面有“保持登录”选项，可自行勾选。按 `⌘R` 回到设备首页。关闭面板或切换栏目会卸载网页。
+
+DevScope 使用独立的 [WebKit 网站数据区](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init%28foridentifier%3A%29) 复用持久 Cookie 和网站数据。设备可能只发临时 Cookie，也可能在重启或超时后让登录失效。此时需要重新登录。点“清除登录状态…”并确认，只会移除本机面板的网站数据，不会改动设备或删除钥匙串条目。
+
+**可选的钥匙串配置**　如需保存凭据，可在 Mac 的“密码”App 中选择“全部”并点“新建密码”，为面板地址添加自己的登录项，具体步骤见 [Apple 使用指南](https://support.apple.com/zh-cn/guide/passwords/mchla6acb8cb/3.0/mac/27)。如果登录页提供系统自动填充建议，请确认当前设备后自行选择。DevScope 不读取或写入钥匙串，不抓取表单内容，也不代为提交登录。
 
 ### 端口统计
 
@@ -49,6 +59,8 @@ make install
 open "$HOME/Applications/DevScope.app"
 ```
 
-`make run` 可直接运行构建目录里的 App。构建使用本机临时签名，适用于个人使用。重新安装前先退出正在运行的版本。
+`make all` 只在 `.build/` 中生成应用，`make run` 可直接运行构建目录里的 App。构建使用本机临时签名，适用于个人使用。重新安装前先退出正在运行的版本。
 
 离线测试会在临时目录构造 Skill 和安装记录，验证端口去重、协议过滤、Docker 映射、停止范围、软链接合并、更新来源校验与批量备份。测试不会停止已有服务或修改真实安装。
+
+`make test-wifi` 还会用系统 Python 3 启动仅绑定 `127.0.0.1` 的临时模拟页面，用独立的测试数据区验证 WebKit 加载、跨进程保留 Cookie 和清除会话。测试不访问实际设备，无需账号或密码。

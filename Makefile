@@ -1,9 +1,9 @@
 APP = .build/DevScope.app
-CORE = Sources/Command.swift Sources/Ports.swift Sources/Stop.swift Sources/Skills.swift
+CORE = Sources/Command.swift Sources/Ports.swift Sources/Stop.swift Sources/Skills.swift Sources/Views.swift Sources/WiFiPanel.swift
 SWIFT = swiftc -swift-version 6 -target arm64-apple-macos14.0
 BINARY = $(APP)/Contents/MacOS/DevScope
 
-.PHONY: all run install test
+.PHONY: all run install test test-wifi
 all: $(BINARY)
 
 $(BINARY): Sources/*.swift Resources/Info.plist .build/DevScope.icns Makefile
@@ -30,3 +30,6 @@ test:
 	mkdir -p .build
 	$(SWIFT) $(CORE) Tests/*.swift -o .build/tests
 	.build/tests
+
+test-wifi: test
+	/usr/bin/python3 Tests/wifi_fixture.py

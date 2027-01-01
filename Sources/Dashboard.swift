@@ -5,9 +5,11 @@ import AppKit
     let sidebar = NSVisualEffectView()
     let logo = NSImageView()
     let brand = label("DevScope", 20, .bold)
-    let services = label("本机服务", 12, .semibold, .secondaryLabelColor)
+    let services = label("本机与设备", 12, .semibold, .secondaryLabelColor)
     let tools = label("技能库", 12, .semibold, .secondaryLabelColor)
     let navigation = Section.allCases.map { _ in NavigationButton() }
+    private let lists = Canvas()
+    private let wifi = WiFiPanel()
     let auto = NSButton(checkboxWithTitle: "每 10 秒刷新端口", target: nil, action: nil)
     let heading = label("", 25, .bold)
     let summary = label("", 13, .regular, .secondaryLabelColor)
@@ -109,8 +111,9 @@ import AppKit
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.automaticallyAdjustsContentInsets = false
-        for v in [sidebar, logo, brand, services, tools, auto, heading, summary, search, reload,
-                  check, batch, header, scroll, empty, footer, hint, progressBar, details, logPane] { view.addSubview(v) }
+        for v in [lists, wifi, sidebar, logo, brand, services, tools, auto] { view.addSubview(v) }
+        for v in [heading, summary, search, reload, check, batch, header, scroll, empty, footer, hint,
+                  progressBar, details, logPane] { lists.addSubview(v) }
         for (i, button) in navigation.enumerated() {
             button.tag = i
             button.target = self
@@ -133,14 +136,16 @@ import AppKit
         let edge: CGFloat = 228
         let width = view.bounds.width - edge - 24
         let right = edge + width
+        lists.frame = view.bounds
+        wifi.frame = NSRect(x: edge, y: 0, width: width, height: height)
         sidebar.frame = NSRect(x: 0, y: 0, width: 202, height: height)
         logo.frame = NSRect(x: 13, y: 45, width: 46, height: 46)
         brand.frame = NSRect(x: 64, y: 55, width: 128, height: 30)
-        services.frame = NSRect(x: 24, y: 116, width: 146, height: 18)
-        tools.frame = NSRect(x: 24, y: 354, width: 146, height: 18)
+        services.frame = NSRect(x: 24, y: 100, width: 146, height: 18)
+        tools.frame = NSRect(x: 24, y: 356, width: 146, height: 18)
         for (i, button) in navigation.enumerated() {
-            button.frame = NSRect(x: 12, y: CGFloat(140 + i * 38 + (i >= Section.skills.rawValue ? 48 : 0)),
-                                  width: 178, height: 36)
+            button.frame = NSRect(x: 12, y: CGFloat(124 + i * 36 + (i >= Section.skills.rawValue ? 40 : 0)),
+                                  width: 178, height: 34)
         }
         auto.frame = NSRect(x: 21, y: height - 43, width: 170, height: 26)
         heading.frame = NSRect(x: edge + 6, y: 44, width: width - 490, height: 36)
@@ -167,7 +172,8 @@ import AppKit
     }
     @objc func showPorts() { select(.ports) }
     @objc func showSkills() { select(.skills) }
-    @objc func find() { view.window?.makeFirstResponder(search) }
+    @objc func showWiFi() { select(.wifi) }
+    @objc func find() { if wifi.isHidden { view.window?.makeFirstResponder(search) } }
     @objc private func toggleDetails() {
         updateFooter()
         if !logPane.isHidden {
@@ -177,11 +183,21 @@ import AppKit
     }
 
     func select(_ destination: Section) {
+        for (i, button) in navigation.enumerated() {
+            button.state = i == destination.rawValue ? .on : .off
+        }
+        lists.isHidden = destination == .wifi
+        if destination == .wifi {
+            wifi.isHidden = false
+            return
+        }
+        if !wifi.isHidden {
+            wifi.closePanel()
+            wifi.isHidden = true
+            view.window?.makeFirstResponder(table)
+        }
         if destination.isSkill != section.isSkill { search.stringValue = "" }
         section = destination
-        for (i, button) in navigation.enumerated() {
-            button.state = i == section.rawValue ? .on : .off
-        }
         let isSkill = section.isSkill
         heading.stringValue = section.item.title
         header.setHeader(skills: isSkill)
@@ -281,6 +297,7 @@ import AppKit
     }
 
     @objc func refresh() {
+        guard wifi.isHidden else { wifi.refresh(); return }
         if section.isSkill {
             guard !busy else { return }
             results = [:]
@@ -291,7 +308,7 @@ import AppKit
     }
 
     @objc func tick() {
-        guard auto.state == .on, !section.isSkill, view.window?.isKeyWindow == true,
+        guard auto.state == .on, wifi.isHidden, section.isPort, view.window?.isKeyWindow == true,
               view.window?.occlusionState.contains(.visible) == true else { return }
         readPorts()
     }
@@ -305,7 +322,7 @@ import AppKit
                 let next = try await Task.detached { try Ports.scan() }.value
                 portError = nil
                 scanned = Date()
-                for s in Section.allCases where !s.isSkill {
+                for s in Section.allCases where s.isPort {
                     navigation[s.rawValue].count = Set(next.rows.filter(s.matches).map(\.endpoint)).count
                 }
                 let changed = next.rows != snapshot.rows
@@ -365,6 +382,7 @@ import AppKit
     @objc func actOnSelection() { performAction(row: table.selectedRow) }
 
     private func performAction(row: Int) {
+        guard wifi.isHidden else { return }
         if section.isSkill {
             guard skills.indices.contains(row) else { return }
             NSWorkspace.shared.activateFileViewerSelecting([skills[row].folder.appendingPathComponent("SKILL.md")])
