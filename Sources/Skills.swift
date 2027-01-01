@@ -73,6 +73,10 @@ struct SkillLibrary {
     struct Catalog {
         let skills: [Skill]
         let warning: String?
+
+        func updateCandidates(_ results: [String: UpdateResult]) -> [Skill] {
+            skills.filter { $0.kind == .managed && results[$0.key]?.current != true }
+        }
     }
 
     func scan() -> Catalog {

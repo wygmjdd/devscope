@@ -135,8 +135,15 @@ import os
         try lock.write(to: library.lockFile, atomically: true, encoding: .utf8)
         let catalog = library.scan()
         assert(catalog.skills.count == 6 && catalog.warning == nil)
-        let selected = catalog.skills.filter { $0.kind == .managed }
+        let selected = catalog.updateCandidates([:])
         assert(selected.map(\.key) == ["sample", "second"])
+        func result(_ name: String, _ status: String) -> UpdateResult {
+            UpdateResult(name: name, status: status, error: nil, reason: nil, hash: nil, latestHash: nil)
+        }
+        var results = ["sample": result("sample", "up_to_date"), "second": result("second", "outdated")]
+        assert(catalog.updateCandidates(results).map(\.key) == ["second"])
+        results["second"] = result("second", "updated")
+        assert(catalog.updateCandidates(results).isEmpty)
         let skill = selected[0]
         assert(skill.kind == .managed && skill.hosts == ["Agents", "Claude Code"])
         assert(skill.name == "sample" && skill.summary == "first line second line")

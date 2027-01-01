@@ -44,9 +44,6 @@ import AppKit
     private(set) var stopping = false
     private var portMessage: String?
     private var busy: Bool { updating || checking || stopping }
-    private var candidates: [Skill] {
-        skills.filter { $0.kind == .managed && results[$0.key]?.current != true }
-    }
 
     override func loadView() {
         view = Canvas(frame: NSRect(x: 0, y: 0, width: 1070, height: 702))
@@ -73,7 +70,8 @@ import AppKit
         batch.bezelStyle = .rounded
         batch.target = self
         batch.action = #selector(requestBatch)
-        batch.toolTip = "选择当前列表中支持更新的 Skill"
+        batch.toolTip = "立即备份并更新全部可更新的 Skill，包括搜索结果以外的条目"
+        batch.setAccessibilityHelp(batch.toolTip)
         empty.alignment = .center
         hint.alignment = .right
         progressBar.controlSize = .small
@@ -239,7 +237,7 @@ import AppKit
 
     private func updateFooter() {
         reload.isEnabled = section.isSkill ? !busy && !reading : !scanning && !stopping
-        batch.isEnabled = !busy && !reading && !candidates.isEmpty
+        batch.isEnabled = !busy && !reading && !catalog.updateCandidates(results).isEmpty
         batch.title = updating ? "更新中…" : "批量更新"
         check.isEnabled = !busy && !reading && catalog.skills.contains(where: { $0.kind == .managed })
         check.title = checking ? "检查中…" : "检查更新"
@@ -428,19 +426,7 @@ import AppKit
     }
 
     @objc func requestBatch() {
-        let selected = candidates
-        guard !busy, !reading, !selected.isEmpty, let window = view.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "批量更新 Skills"
-        alert.informativeText = "请勾选信任的来源。将先备份所有选中目录和安装记录，再检查并更新。更新会影响共享应用，可能覆盖本地修改。"
-        let picker = BatchPicker(skills: selected, confirm: alert.addButton(withTitle: "更新选中项"))
-        alert.accessoryView = picker
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn {
-                self?.runSkills(picker.indices.map { selected[$0] }, update: true)
-            }
-        }
+        runSkills(catalog.updateCandidates(results), update: true)
     }
 
     @objc func requestUpdate(_ sender: NSButton) {
