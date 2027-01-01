@@ -206,8 +206,8 @@ final class ListCell: NSTableCellView {
             .compactMap { $0 }.joined(separator: "\n\n")
         operation.title = "更新"
         operation.isHidden = skill.kind != .managed || result?.current == true
-        operation.toolTip = nil
-        operation.setAccessibilityHelp(nil)
+        operation.toolTip = "备份后从 \(skill.source) 更新，可能覆盖本地修改"
+        operation.setAccessibilityHelp(operation.toolTip)
         operation.isEnabled = !busy
         operation.setAccessibilityLabel("更新 \(skill.name)")
         action.image = symbol("folder", size: 15)

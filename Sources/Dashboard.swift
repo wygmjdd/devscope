@@ -445,16 +445,8 @@ import AppKit
 
     @objc func requestUpdate(_ sender: NSButton) {
         let row = table.row(for: sender)
-        guard section.isSkill, skills.indices.contains(row), !busy, !reading, let window = view.window else { return }
-        let skill = skills[row]
-        let alert = NSAlert()
-        alert.messageText = "更新 \(skill.name)？"
-        alert.informativeText = "来源  \(skill.source)\n\n将先备份当前目录和安装记录，再用 skills CLI 更新。共享此目录的应用也会使用新版本。本地修改可能被覆盖，请确认你信任该来源。"
-        alert.addButton(withTitle: "更新")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.runSkills([skill], update: true) }
-        }
+        guard section.isSkill, skills.indices.contains(row), sender.isEnabled, !sender.isHidden else { return }
+        runSkills([skills[row]], update: true)
     }
 
     private func runSkills(_ selected: [Skill], update: Bool) {
