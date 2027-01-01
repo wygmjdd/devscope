@@ -70,7 +70,7 @@ import AppKit
         batch.bezelStyle = .rounded
         batch.target = self
         batch.action = #selector(requestBatch)
-        batch.toolTip = "立即备份并更新全部可更新的 Skill，包括搜索结果以外的条目"
+        batch.toolTip = "直接更新所有可更新的 Skill，包括搜索结果以外的条目。可能覆盖本地修改。"
         batch.setAccessibilityHelp(batch.toolTip)
         empty.alignment = .center
         hint.alignment = .right
@@ -490,7 +490,7 @@ import AppKit
                 progress.message = "已更新 \(updated) 个   ·   已是最新 \(latest) 个   ·   未完成 \(failed.count) 个"
                 if !failed.isEmpty {
                     let lines = failed.map(\.detail).joined(separator: "\n")
-                    showError("\(failed.count) 个 Skill 未完成更新", lines, backups: true)
+                    showError("\(failed.count) 个 Skill 未完成更新", lines)
                 }
             } else {
                 let changes = response.filter { $0.status == "outdated" }.count
@@ -499,7 +499,7 @@ import AppKit
             }
         case .failure(let error):
             progress.message = error.localizedDescription
-            showError(update ? "更新失败" : "检查失败", progress.message, backups: update)
+            showError(update ? "更新失败" : "检查失败", progress.message)
         }
         appendLog("\(progress.message)   ·   用时 \(Int(-started.timeIntervalSinceNow)) 秒")
         checking = false
@@ -508,15 +508,12 @@ import AppKit
         filter()
     }
 
-    private func showError(_ title: String, _ detail: String, backups: Bool = false) {
+    private func showError(_ title: String, _ detail: String) {
         guard let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
         alert.addButton(withTitle: "关闭")
-        if backups { alert.addButton(withTitle: "查看备份") }
-        alert.beginSheetModal(for: window) { [library] choice in
-            if choice == .alertSecondButtonReturn { NSWorkspace.shared.open(library.backupFolder) }
-        }
+        alert.beginSheetModal(for: window)
     }
 }

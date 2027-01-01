@@ -19,6 +19,8 @@ import os
         assert(json == "[]" && lines.count == 3 && lines[1].count == 4096 && lines.last == "最后一行")
 
         var progress = SkillProgress()
+        assert(progress.receive(.command("skills update")) == "$ skills update")
+        assert(progress.message.contains("启动") && progress.fraction == nil)
         func feed(_ line: String) { _ = progress.receive(.output(line)) }
         feed(lines[0])
         assert(progress.message.contains("2 个来源") && progress.fraction == nil)
@@ -147,25 +149,12 @@ import os
         let skill = selected[0]
         assert(skill.kind == .managed && skill.hosts == ["Agents", "Claude Code"])
         assert(skill.name == "sample" && skill.summary == "first line second line")
-        var progress = SkillProgress()
-        var copying = [String]()
-        let backup = try library.backup(selected) { event in
-            if let message = progress.receive(event) { copying.append(message) }
-        }
-        assert(copying.count == 2 && copying[1].contains("2/2") && copying[1].contains("second"))
-        let second = try String(contentsOf: backup.appendingPathComponent("second/SKILL.md"), encoding: .utf8)
-        assert(second == manifest)
-        let file = try String(contentsOf: backup.appendingPathComponent("sample/SKILL.md"), encoding: .utf8)
-        let saved = try String(contentsOf: backup.appendingPathComponent(".skill-lock.json"), encoding: .utf8)
-        assert(file == manifest && saved == lock)
         for invalid in [[], [skill, skill], [skill, catalog.skills.last!]] {
             do {
                 _ = try library.run(invalid, update: true)
                 assertionFailure("Invalid batches must not invoke the updater")
             } catch is Problem {}
         }
-        let backups = try fm.contentsOfDirectory(atPath: library.backupFolder.path)
-        assert(backups.count == 1)
         try "{}".write(to: library.lockFile, atomically: true, encoding: .utf8)
         assert(library.scan().warning != nil)
         try #"{"skills":{}}"#.write(to: library.lockFile, atomically: true, encoding: .utf8)

@@ -206,7 +206,7 @@ final class ListCell: NSTableCellView {
             .compactMap { $0 }.joined(separator: "\n\n")
         operation.title = "更新"
         operation.isHidden = skill.kind != .managed || result?.current == true
-        operation.toolTip = "备份后从 \(skill.source) 更新，可能覆盖本地修改"
+        operation.toolTip = "直接从 \(skill.source) 更新，可能覆盖本地修改"
         operation.setAccessibilityHelp(operation.toolTip)
         operation.isEnabled = !busy
         operation.setAccessibilityLabel("更新 \(skill.name)")

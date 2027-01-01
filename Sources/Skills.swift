@@ -17,7 +17,6 @@ struct Skill {
 struct SkillLibrary {
     let home: URL
     var lockFile: URL { home.appendingPathComponent(".agents/.skill-lock.json") }
-    var backupFolder: URL { home.appendingPathComponent("Library/Application Support/DevScope/Backups") }
 
     private struct Lock: Decodable {
         struct Entry: Decodable {
@@ -177,8 +176,6 @@ struct UpdateResult: Decodable {
 
 struct SkillProgress {
     enum Event {
-        case copying(Int, Int, String)
-        case backup(String)
         case command(String)
         case output(String)
     }
@@ -198,14 +195,6 @@ struct SkillProgress {
     // Only the final JSON decides success. CLI lines describe the current phase.
     mutating func receive(_ event: Event) -> String? {
         switch event {
-        case .copying(let index, let count, let name):
-            message = "正在备份 \(index + 1)/\(count)  ·  \(name)"
-            fraction = Double(index) / Double(count)
-            return message
-        case .backup(let folder):
-            fraction = nil
-            message = "备份完成，准备更新"
-            return "已备份至 \(folder)"
         case .command(let command):
             message = "正在启动 skills CLI"
             return "$ " + command
@@ -246,20 +235,6 @@ struct SkillProgress {
 }
 
 extension SkillLibrary {
-    func backup(_ selected: [Skill], progress: (SkillProgress.Event) -> Void = { _ in }) throws -> URL {
-        let fm = FileManager.default
-        let now = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let name = selected.count == 1 ? selected[0].key : "batch"
-        let dir = backupFolder.appendingPathComponent("\(now)-\(name)-\(UUID().uuidString.prefix(6))")
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try fm.copyItem(at: lockFile, to: dir.appendingPathComponent(lockFile.lastPathComponent))
-        for (index, skill) in selected.enumerated() {
-            progress(.copying(index, selected.count, skill.key))
-            try fm.copyItem(at: skill.folder, to: dir.appendingPathComponent(skill.key))
-        }
-        return dir
-    }
-
     func run(_ selected: [Skill], update: Bool,
              progress: @escaping @Sendable (SkillProgress.Event) -> Void = { _ in }) throws -> [UpdateResult] {
         guard !selected.isEmpty, Set(selected.map { $0.key.lowercased() }).count == selected.count
@@ -274,10 +249,6 @@ extension SkillLibrary {
         }
         let npx = "/opt/homebrew/bin/npx"
         guard FileManager.default.isExecutableFile(atPath: npx) else { throw Problem("找不到 \(npx)，请检查 Node.js 安装") }
-        if update {
-            let folder = try backup(selected, progress: progress)
-            progress(.backup(folder.path))
-        }
         let args = ["--yes", "--prefer-offline", "skills@1.12.2", update ? "update" : "check",
                     "--global", "--json", "--no-config"] + (update ? ["--yes"] : []) + selected.map(\.key)
         progress(.command(([npx] + args).joined(separator: " ")))
