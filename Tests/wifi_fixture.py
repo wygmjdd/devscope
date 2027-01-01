@@ -10,6 +10,23 @@ LOGIN = """<title>first</title>
     <div>电池电量：99%</div>
     <form><input type="password"></form>"""
 
+# Synthetic numbers and markup, using the labels on the MF20's visible status cards.
+NAV = """<nav><a href="#"><i aria-hidden="true"></i>面板接口区</a> <a href="#">因特网</a> <a href="#">退出</a></nav>"""
+MF20 = """<title>panel</title>""" + NAV + """
+    <form><section>网络连接　信号强度: 37 asu <b>-103 dbm</b> 网络数据连接: 启用</section>
+    <a href="#">因特网连接<br>网络运营商:<br>中国联通<br>网络模式:<br>LTE<br>Band:<br>3</a>
+    <a href="#"><h3>网关状态信息</h3><dl>
+        <dt>设备的运行时间</dt><dd>2 天 3 小时 07 分 12 秒</dd>
+        <dt>设备的电池充电状态</dt><dd>未充电</dd>
+        <dt>设备的电池电量</dt><dd><span id="level">62</span>%</dd>
+    </dl></a>
+    <a href="#">连接设备 <em>3</em></a>
+    <div hidden>设备的电池电量 11%</div>
+    <div style="opacity:0">信号强度: 11 asu -129 dbm</div>
+    <input value="连接设备 15"><textarea>设备的电池电量 1%</textarea>
+    <button>网络数据连接: 禁用</button>
+    </form>"""
+
 STATUS = """<title>returning</title>
     <dl><dt>电池电量</dt><dd>76%</dd></dl>
     <span>蜂窝信号：-94 dBm</span>
@@ -50,6 +67,8 @@ class Panel(BaseHTTPRequestHandler):
     def do_GET(self):
         seen = "visit=1" in self.headers.get("Cookie", "")
         pages = {"/": STATUS if seen else LOGIN, "/devices": CLIENTS, "/login": LOGIN,
+                 "/panel": MF20,
+                 "/settings": NAV + "<form>工作网络模式 <select><option>仅4G</option></select>Band: 13</form>",
                  "/summary": STATUS + CLIENTS.removeprefix("<title>devices</title>"),
                  "/empty": "<title>empty</title><p>已用流量：未知</p>"}
         if self.path not in pages:

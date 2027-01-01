@@ -106,6 +106,27 @@ extension Checks {
             assert(panel.readings.clients?.count == 2 && panel.readings.metrics["online"] == "2")
             page.load(URLRequest(url: site.home(secure: false).appendingPathComponent("login")))
             try await verifyPage("first")
+            page.load(URLRequest(url: site.home(secure: false).appendingPathComponent("settings")))
+            try await wait("Missing MF20 status menu hint") {
+                panel.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("面板接口区") }
+            }
+            assert(!page.isHidden && !panel.readings.hasData)
+            page.load(URLRequest(url: site.home(secure: false).appendingPathComponent("panel")))
+            try await wait("MF20 overview stayed empty") { panel.readings.hasData }
+            assert(page.isHidden && !panel.readings.login)
+            assert(panel.readings.metrics == [
+                "battery": "62%", "signal": "-103 dBm", "carrier": "中国联通", "network": "LTE",
+                "online": "3", "band": "Band 3", "charging": "未充电", "mobile": "启用", "uptime": "2 天 3 小时"
+            ])
+            try await page.evaluateJavaScript("document.getElementById('level').innerText = '63'")
+            try await wait("MF20 hidden page stopped updating") { panel.readings.metrics["battery"] == "63%" }
+            let overview = panel.subviews.compactMap { $0 as? WiFiOverview }.first
+            let values = overview?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+            assert(overview?.isHidden == false && values.contains("63%") && values.contains("Band 3"))
+            page.load(URLRequest(url: site.home(secure: false).appendingPathComponent("login")))
+            try await verifyPage("first")
+            assert(panel.readings.hasPanel != true)
+            print("MF20 overview and refresh passed")
             await panel.clearSession()
             assert(panel.webView == nil)
             try await visit("first")

@@ -199,6 +199,7 @@ final class WiFiPanel: NSView, WKNavigationDelegate {
                 return
             }
             let wasLogin = self.readings.login
+            let firstReading = !self.readings.hasData
             self.overview.update(current)
             let protocolName = self.secure ? "HTTPS" : "HTTP 未加密"
             let message: String
@@ -206,9 +207,11 @@ final class WiFiPanel: NSView, WKNavigationDelegate {
                 if !wasLogin { self.displayPage(true) }
                 message = "请在设备网页中登录"
             } else if current.hasData {
-                if wasLogin { self.displayPage(false) }
+                if firstReading { self.displayPage(false) }
                 let state = current.metrics["state"].map { "\($0)   ·   " } ?? ""
                 message = "\(state)\(Date().formatted(date: .omitted, time: .standard)) 读取"
+            } else if current.hasPanel == true {
+                message = "请在设备网页选择「面板接口区」查看状态"
             } else {
                 message = "当前页未识别到数据，请打开「设备网页」登录或查看状态"
             }

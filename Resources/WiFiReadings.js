@@ -13,7 +13,8 @@
     if (Array.from(document.querySelectorAll('input[type="password"],input[autocomplete="current-password"]')).some(visible))
         return JSON.stringify({ login: true, metrics: {} })
 
-    const skip = 'form,input,select,textarea,button,[contenteditable],[hidden],[aria-hidden="true"],script,style,template,noscript'
+    const controls = 'input,select,textarea,button,[contenteditable],[hidden],[aria-hidden="true"],script,style,template,noscript'
+    const skip = 'form,' + controls
     const text = element => {
         if (!element || element.tagName === 'TABLE' || element.closest(skip) || element.querySelector(skip) || !visible(element)) return ''
         for (const child of element.querySelectorAll('*')) if (!visible(child)) return ''
@@ -58,6 +59,39 @@
         const value = parts[1] || text(next)
         const match = pattern.exec(value)
         if (match) metrics[key] = pattern === count ? String(Number(match[1])) : match[0]
+    }
+
+    // MF20 status cards are links. One card can span several labels, line breaks and nested values.
+    const links = Array.from(document.querySelectorAll('a,[role="link"],[role="tab"]'))
+        .filter(link => !link.closest(controls) && !link.querySelector('textarea,select,[contenteditable]') && visible(link))
+    data.hasPanel = links.some(link => link.innerText.replace(/\s/g, '') === '面板接口区')
+    if (data.hasPanel && links.some(link => /网关状态信息|网络运营商|设备的电池电量/.test(link.innerText))) {
+        const fields = [
+            ['battery', /设备的电池电量:?(100|\d{1,2})%/, m => m[1] + '%'],
+            ['charging', /设备的电池充电状态:?(未充电|充电中|正在充电|已充满|已充电|充电)/],
+            ['signal', /信号强度:?(?:\d{1,3}asu)?(-\d{1,3})dbm/i, m => m[1] + ' dBm'],
+            ['mobile', /网络数据连接:?(启用|禁用|已连接|未连接|断开)/],
+            ['carrier', /网络运营商:?(中国(?:移动|联通|电信|广电)|CMCC|CUCC|CTCC|CBN)/i],
+            ['network', /网络模式:?((?:TD-|FDD-|TDD-)?LTE\+?|[2-5]G\+?|NR|WCDMA|GSM|EDGE|HSPA|UMTS)/i],
+            ['band', /Band:(\d{1,3})(?!\d)/i, m => 'Band ' + m[1]],
+            ['online', /连接设备:?(\d{1,3})(?!\d)/],
+            ['uptime', /设备的运行时间:?(\d{1,5})天(\d{1,2})小时(\d{1,2})分(\d{1,2})秒/,
+                m => +m[1] ? m[1] + ' 天 ' + m[2] + ' 小时' : m[2] + ' 小时 ' + m[3] + ' 分']
+        ]
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        let tail = ''
+        while (walker.nextNode()) {
+            const node = walker.currentNode
+            if (node.parentElement.closest(controls) || !visible(node.parentElement)) continue
+            const part = node.data.replace(/[\s\u200B]/g, '').replace(/：/g, ':')
+            if (!part) continue
+            const segment = tail + part
+            for (const [key, pattern, format] of fields) {
+                const match = pattern.exec(segment)
+                if (match) metrics[key] = format ? format(match) : match[1]
+            }
+            tail = segment.slice(-48)
+        }
     }
 
     // Use only the displayed client table. Never enumerate the LAN.

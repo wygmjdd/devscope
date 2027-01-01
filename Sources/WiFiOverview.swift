@@ -7,6 +7,7 @@ struct WiFiReadings: Decodable, Equatable {
     }
 
     var login = false
+    var hasPanel: Bool?
     var metrics: [String: String] = [:]
     var clients: [Client]?
 
@@ -15,7 +16,8 @@ struct WiFiReadings: Decodable, Equatable {
     mutating func include(_ page: Self) {
         guard !page.login else { self = page; return }
         // A login redirect can show a blank page before the first status values arrive.
-        guard page.hasData else { return }
+        guard page.hasData || page.hasPanel == true else { return }
+        if page.hasPanel == true { hasPanel = true }
         login = false
         if let list = page.clients {
             clients = list
@@ -37,6 +39,10 @@ final class WiFiOverview: NSView, NSTableViewDataSource {
         ("used", "已用流量", "chart.bar"), ("remaining", "剩余流量", "chart.pie"),
         ("down", "下载速度", "arrow.down.circle"), ("up", "上传速度", "arrow.up.circle")
     ]
+    private let radio = [
+        ("charging", "充电状态", "powerplug"), ("mobile", "数据连接", "arrow.up.arrow.down"),
+        ("band", "工作频段", "waveform"), ("uptime", "运行时长", "clock")
+    ]
     private var fields: [(NSImageView, NSTextField, NSTextField)] = []
     private let devices = label("联网设备", 17, .semibold)
     private let sms = label("", 13, .regular, .secondaryLabelColor)
@@ -47,9 +53,8 @@ final class WiFiOverview: NSView, NSTableViewDataSource {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for (_, title, icon) in items {
+        for (_, title, _) in items {
             let image = NSImageView()
-            image.image = symbol(icon, size: 14)
             image.contentTintColor = .sea
             image.setAccessibilityElement(false)
             let caption = label(title, 13, .medium, .secondaryLabelColor)
@@ -88,12 +93,14 @@ final class WiFiOverview: NSView, NSTableViewDataSource {
         let oldClients = readings.clients
         if let page { readings.include(page) } else { readings = WiFiReadings() }
         let data = readings.metrics
+        let showRadio = radio.contains { data[$0.0] != nil } && !items.suffix(4).contains { data[$0.0] != nil }
         func previous(_ key: String) -> String {
             data[key] != nil && page?.metrics[key] == nil ? " · 上次" : ""
         }
         for (i, item) in items.enumerated() {
-            let (key, title, _) = item
-            let (_, caption, value) = fields[i]
+            let (key, title, icon) = showRadio && i >= 4 ? radio[i - 4] : item
+            let (image, caption, value) = fields[i]
+            image.image = symbol(icon, size: 14)
             caption.stringValue = title + previous(key)
             value.stringValue = data[key] ?? "—"
             value.textColor = page?.metrics[key] == nil ? .secondaryLabelColor : .labelColor
@@ -114,8 +121,15 @@ final class WiFiOverview: NSView, NSTableViewDataSource {
             empty.stringValue = "连接设备后，可在这里查看设备名称和 IP 地址"
             note.stringValue = "请先确认 Mac 已连接到你的随身 Wi-Fi。其他网络也可能使用相同的地址。"
         } else {
-            empty.stringValue = page?.metrics["online"] == "0" ? "当前没有联网设备" : "在「设备网页」中打开联网设备列表，可读取设备名称和 IP 地址"
-            note.stringValue = "前台每 3 秒读取当前页面。「上次」表示之前页面的读数，— 表示尚未读到。"
+            if page?.metrics["online"] == "0" {
+                empty.stringValue = "当前没有联网设备"
+            } else if readings.hasPanel == true {
+                empty.stringValue = data["online"] == nil ? "在设备网页选择「面板接口区」查看连接数量" : "面板只提供连接数量，没有设备名称和 IP 地址"
+            } else {
+                empty.stringValue = "在「设备网页」中打开联网设备列表，可读取设备名称和 IP 地址"
+            }
+            note.stringValue = showRadio ? "前台每 3 秒读取一次。面板未提供流量和网速。「上次」表示先前读到的值。" :
+                "前台每 3 秒读取当前页面。「上次」表示之前页面的读数，— 表示尚未读到。"
         }
     }
 
